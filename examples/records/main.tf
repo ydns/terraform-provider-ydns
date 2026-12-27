@@ -1,8 +1,8 @@
 terraform {
   required_providers {
     ydns = {
-      source  = "registry.terraform.io/ydns/ydns"
-      version = "0.1.0"
+      source  = "ydns/ydns"
+      version = "~> 0.1.0"
     }
   }
 }

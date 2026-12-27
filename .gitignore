@@ -8,3 +8,5 @@
 *.tfvars.json
 *.tfplan
 crash.log
+
+/dist/
