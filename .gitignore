@@ -1,0 +1,10 @@
+/terraform-provider-ydns
+/mirror/
+/local.tfrc
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+*.tfvars.json
+*.tfplan
+crash.log
