@@ -1,23 +1,23 @@
 # YDNS provider for Terraform and OpenTofu
 
-Manage individual DNS records in existing [YDNS](https://ydns.io) primary zones through [API v2](https://ydns.io/api/v2/openapi.json). Create, update, import and delete records, review changes in a plan and correct drift from the YDNS dashboard.
+Manage [YDNS](https://ydns.io) zones and DNS records through [API v2](https://ydns.io/api/v2/openapi.json). Create, import and delete zones, manage their DNS records and review planned changes before applying them.
 
-[Quick start](#quick-start) · [Authentication](#authentication-and-endpoints) · [Record reference](#ydns_record) · [Examples](#record-examples) · [Import](#import-existing-records) · [Troubleshooting](#troubleshooting) · [Local installation](#install-from-source)
+[Quick start](#quick-start) · [Authentication](#authentication-and-endpoints) · [Zones](#ydns_zone) · [Existing zones](#use-an-existing-zone) · [Record reference](#ydns_record) · [Examples](#record-examples) · [Import](#import-existing-records) · [Troubleshooting](#troubleshooting) · [Local installation](#install-from-source)
 
 ## Quick start
 
-You need Terraform or OpenTofu, an existing primary zone and a regular YDNS API key for an owner or editor of that zone. A legacy Basic Auth key or a DynDNS update URL cannot manage zone records.
+You need Terraform or OpenTofu, a regular YDNS API key and a domain you control. A legacy Basic Auth key or a DynDNS update URL cannot manage zone records.
 
 ### 1. Configure the provider
 
-Create `main.tf` in an empty directory or start with the [complete example](examples/records/main.tf). The short source address lets each CLI use its own registry. Registry installation requires the release to be listed there. Before the first listing, follow [Install from source](#install-from-source) first.
+Create `main.tf` in an empty directory or start with the [complete example](examples/records/main.tf). The short source address lets each CLI use its own registry. Registry installation requires the release to be listed there. Until version 0.2.0 is listed, follow [Install from source](#install-from-source) first.
 
 ```hcl
 terraform {
   required_providers {
     ydns = {
       source  = "ydns/ydns"
-      version = "~> 0.1.0"
+      version = "~> 0.2.0"
     }
   }
 }
@@ -40,32 +40,25 @@ echo
 export TF_VAR_ydns_api_key
 ```
 
-### 2. Find the zone ID
+### 2. Declare the zone
 
-Check the target instance before sending credentials. If you use another instance, set `YDNS_ENDPOINT` to the origin that issued the key. Run the following in the same shell.
-
-```sh
-curl -fsS -H "Authorization: Bearer $TF_VAR_ydns_api_key" \
-  "${YDNS_ENDPOINT:-https://ydns.io}/api/v2/zones"
-```
-
-Copy the `id` of the intended primary zone. Keep IDs as strings, including older numeric identifiers.
-
-```sh
-export TF_VAR_zone_id='replace-with-zone-id'
-```
-
-### 3. Declare a record
-
-Append the following to `main.tf`. Replace the documentation address with your server's public address. If `www` already exists, [import it](#import-existing-records) before applying.
+Append this block to `main.tf` and replace `example.org` with your own domain. The account must own any ancestor zones already hosted by YDNS. Configure delegation at your registrar separately.
 
 ```hcl
-variable "zone_id" {
-  type = string
+resource "ydns_zone" "example" {
+  name = "example.org"
 }
+```
 
+If the zone already exists, [look it up by name](#use-an-existing-zone) to manage only its records, or [import it](#import-existing-records) to manage the zone as well. Creating a duplicate fails.
+
+### 3. Add a record
+
+Append the following block and replace the example IP. The reference `ydns_zone.example.id` supplies the ID automatically. Both CLIs create the zone before its records and destroy managed records before the zone. No explicit `depends_on` is needed.
+
+```hcl
 resource "ydns_record" "www" {
-  zone_id = var.zone_id
+  zone_id = ydns_zone.example.id
   name    = "www"
   type    = "A"
   ttl     = 300
@@ -79,7 +72,7 @@ output "www_fqdn" {
 
 ### 4. Review and apply
 
-Choose one CLI for the working directory. The examples below use `"$cli"` for both. The [example directory](examples/records/main.tf) also creates a `shop` alias, so expect two records if you use it.
+Choose one CLI for the working directory. The examples below use `"$cli"` for both. The [example directory](examples/records/main.tf) also creates a `shop` alias, so expect one zone and two records if you use it. **Destroying the zone deletes its contents, including unmanaged records.**
 
 ```sh
 cli=terraform  # or cli=tofu
@@ -125,6 +118,53 @@ provider "ydns" {
 
 Keep separate state for separate instances. Switching the endpoint of an existing configuration can make records appear missing.
 
+## `ydns_zone`
+
+### Settings and lifecycle
+
+| Argument | Meaning |
+| --- | --- |
+| `name` | Required domain name, including IDNA input. New zones allow up to 63 ASCII characters after conversion. Changing the domain replaces the zone. |
+| `mode` | `primary` (default) or `secondary`. Changing the mode replaces the zone. |
+| `primaries` | Set of one to eight public primary server IP addresses, required only for secondary zones. Changes replace the zone. |
+
+The read-only `id` connects the zone to records. The read-only `status` reports the latest YDNS zone check (`ok`, `warning` or `error`). A new zone can show `warning` while publication and delegation are pending.
+
+The provider reports `dnssec`, `audit_enabled` and `public` as **read-only** attributes. Manage these settings in YDNS. Terraform and OpenTofu reject them as configuration arguments and preserve external changes.
+
+**Deleting or replacing a zone also deletes all records, host reservations and delegates, including objects outside this state.** Review replacement plans carefully. For important zones, consider adding `lifecycle { prevent_destroy = true }` to the resource. This guard only applies while the block remains in configuration.
+
+### Secondary zones
+
+```hcl
+resource "ydns_zone" "secondary" {
+  name      = "secondary.example.org"
+  mode      = "secondary"
+  primaries = ["192.0.2.53"]
+}
+```
+
+Replace the example address with your public primary nameserver address. Verify ownership in the YDNS web interface to enable transfers. Secondary records come from the external primary and are read-only. API v2 omits the primary server list from reads, so the provider retains the configured addresses in state and cannot detect external address changes or import secondary zones.
+
+## Use an existing zone
+
+Use the data source to manage records without managing the zone itself. It looks up an exact domain name in the zones visible to your key, including delegated zones. Case, a trailing dot and equivalent IDNA spellings are accepted. A missing match fails the plan.
+
+```hcl
+data "ydns_zone" "existing" {
+  name = "example.org"
+}
+
+resource "ydns_record" "api" {
+  zone_id = data.ydns_zone.existing.id
+  name    = "api"
+  type    = "A"
+  content = "192.0.2.20"
+}
+```
+
+The required input is `name`. The outputs are `id`, `mode` and `role`. An owner or editor can write records in a primary zone. Destroying the example removes the managed record and leaves the existing zone intact.
+
 ## `ydns_record`
 
 One resource represents one DNS record. The provider manages records within a zone you already control. YDNS enforces account permissions, reservations and DNS syntax. Leave secondary zones, reserved DynDNS hosts, managed SOA records and apex nameservers under server control.
@@ -158,14 +198,14 @@ Reference the computed name of the A record from the quick start. This also esta
 
 ```hcl
 resource "ydns_record" "shop" {
-  zone_id = var.zone_id
+  zone_id = ydns_zone.example.id
   name    = "shop"
   type    = "CNAME"
   content = ydns_record.www.fqdn
 }
 
 resource "ydns_record" "www_ipv6" {
-  zone_id = var.zone_id
+  zone_id = ydns_zone.example.id
   name    = "www"
   type    = "AAAA"
   content = "2001:db8::10"
@@ -178,21 +218,21 @@ MX uses priority followed by a hostname. SRV uses priority, weight, port and tar
 
 ```hcl
 resource "ydns_record" "mail" {
-  zone_id = var.zone_id
+  zone_id = ydns_zone.example.id
   name    = "@"
   type    = "MX"
   content = "10 mail.example.org."
 }
 
 resource "ydns_record" "dmarc" {
-  zone_id = var.zone_id
+  zone_id = ydns_zone.example.id
   name    = "_dmarc"
   type    = "TXT"
   content = "v=DMARC1; p=none"
 }
 
 resource "ydns_record" "sip" {
-  zone_id = var.zone_id
+  zone_id = ydns_zone.example.id
   name    = "_sip._tcp"
   type    = "SRV"
   content = "10 5 5060 sip.example.org."
@@ -210,7 +250,7 @@ resource "ydns_record" "edge" {
     west = "192.0.2.21"
   }
 
-  zone_id = var.zone_id
+  zone_id = ydns_zone.example.id
   name    = "edge"
   type    = "A"
   content = each.value
@@ -220,12 +260,20 @@ resource "ydns_record" "edge" {
 
 ## Import existing records
 
-Declare the matching resource first and run `"$cli" init`. List the records, then use the exact `zone_id/record_id` pair. Each record should belong to only one resource in one state.
+Declare the matching resources and run `"$cli" init`. To take ownership of an existing primary zone in Terraform state, import by domain name or zone ID. The API key must belong to the zone owner.
 
 ```sh
+"$cli" import ydns_zone.example example.org
+"$cli" plan
+```
+
+Importing a zone does not automatically add its records to state. To adopt a record, use the domain name and record ID. The original `ZONE_ID/RECORD_ID` syntax is also supported. If necessary, list the records using the imported resource's ID from the CLI console.
+
+```sh
+zone_id=$(echo 'ydns_zone.example.id' | "$cli" console | tr -d '"')
 curl -fsS -H "Authorization: Bearer $TF_VAR_ydns_api_key" \
-  "${YDNS_ENDPOINT:-https://ydns.io}/api/v2/zones/$TF_VAR_zone_id/records"
-"$cli" import ydns_record.www "$TF_VAR_zone_id/RECORD_ID"
+  "${YDNS_ENDPOINT:-https://ydns.io}/api/v2/zones/$zone_id/records"
+"$cli" import ydns_record.www example.org/RECORD_ID
 "$cli" plan
 ```
 
@@ -236,7 +284,7 @@ Replace `RECORD_ID` with the record's `id`. For a resource with `for_each`, quot
 - **Update** the desired fields and review the plan. External edits appear during refresh. Applying generally restores the configured values.
 - **Delete** a record by removing its resource block and applying the reviewed plan. Remove dependent references first. `destroy` affects the entire working state.
 - **Stop managing a record** while preserving it in DNS by removing its configuration and running `"$cli" state rm ydns_record.www` before the next plan. Back up state first and check that the plan proposes neither deletion nor recreation.
-- **Upgrade** by reviewing the [releases](https://github.com/ydns/terraform-provider-ydns/releases), adjusting the version constraint if necessary, running `"$cli" init -upgrade` and reviewing the lock file and plan. The quick start accepts patch releases in the 0.1 series.
+- **Upgrade** by reviewing the [releases](https://github.com/ydns/terraform-provider-ydns/releases), adjusting the version constraint if necessary, running `"$cli" init -upgrade` and reviewing the lock file and plan. The quick start accepts patch releases in the 0.2 series.
 
 ## Troubleshooting
 
@@ -248,7 +296,8 @@ Replace `RECORD_ID` with the record's `id`. For a resource with `for_each`, quot
 | HTTP 401 or 403 | Verify the endpoint, key validity, zone role and whether the record is reserved or protected. |
 | HTTP 409 | Check for a duplicate record, reserved owner or conflicting CNAME. Import an existing record you intend to manage. |
 | HTTP 429 | Wait for the indicated retry interval and reduce request volume. |
-| Timeout while creating | List records before retrying. If creation succeeded, import the record to avoid a duplicate. |
+| Zone read returns 403 | YDNS can return this for both a missing zone and a permission loss. The provider preserves state. Check access and confirm deletion independently before removing stale state. |
+| Timeout while creating a record | List records before retrying. If creation succeeded, import the record to avoid a duplicate. |
 | Repeated TTL changes | Give all members of the RRset the same TTL and check for other writers. |
 | Missing record on refresh | API error `record_not_found` removes the record from state. A subsequent plan proposes recreation if the resource is still configured. A generic HTTP 404 is an error. |
 
@@ -260,10 +309,10 @@ Use Go 1.27.5, a POSIX shell and a clean copy of this repository on Linux or mac
 platform="$(go env GOOS)_$(go env GOARCH)"
 mirror="$PWD/mirror"
 for registry in registry.terraform.io registry.opentofu.org; do
-  package_dir="$mirror/$registry/ydns/ydns/0.1.0/$platform"
+  package_dir="$mirror/$registry/ydns/ydns/0.2.0/$platform"
   mkdir -p "$package_dir"
-  go build -ldflags="-X main.version=0.1.0" \
-    -o "$package_dir/terraform-provider-ydns_v0.1.0" .
+  go build -ldflags="-X main.version=0.2.0" \
+    -o "$package_dir/terraform-provider-ydns_v0.2.0" .
 done
 
 cat > local.tfrc <<CONFIG
@@ -281,7 +330,7 @@ export TF_CLI_CONFIG_FILE="$PWD/local.tfrc"
 cd examples/records
 ```
 
-Continue with the credentials and zone ID from the quick start. Keep the mirror available for this shell. Use a separate working directory and lock file for local builds because their checksums can differ from signed releases. Restore your previous CLI configuration before installing from a registry.
+Use the credentials from the quick start and replace the domain and address in the example. Keep the mirror available for this shell. Use a separate working directory and lock file for local builds because their checksums can differ from signed releases. Restore your previous CLI configuration before installing from a registry.
 
 ## Development and releases
 

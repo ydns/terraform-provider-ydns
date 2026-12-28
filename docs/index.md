@@ -1,7 +1,7 @@
 ---
 page_title: "YDNS Provider"
 description: |-
-  Manage DNS records in existing YDNS primary zones using API v2.
+  Manage YDNS zones and DNS records using API v2.
 ---
 
 # YDNS Provider
@@ -15,7 +15,7 @@ terraform {
   required_providers {
     ydns = {
       source  = "ydns/ydns"
-      version = "~> 0.1.0"
+      version = "~> 0.2.0"
     }
   }
 }
@@ -29,12 +29,12 @@ provider "ydns" {
   api_key = var.ydns_api_key
 }
 
-variable "zone_id" {
-  type = string
+resource "ydns_zone" "example" {
+  name = "example.org"
 }
 
 resource "ydns_record" "www" {
-  zone_id = var.zone_id
+  zone_id = ydns_zone.example.id
   name    = "www"
   type    = "A"
   ttl     = 300
@@ -46,7 +46,7 @@ output "www_fqdn" {
 }
 ```
 
-Set `zone_id` to the zone ID returned by [YDNS API v2](https://ydns.io/api/v2/openapi.json). The example creates an A record. Replace the documentation address before applying. Publication is asynchronous.
+The example creates a primary zone and an A record. Replace the domain and address before applying. For an existing zone, use the ydns_zone data source or import it first. Deleting the zone also deletes unmanaged records. Publication is asynchronous.
 
 ## Configuration
 

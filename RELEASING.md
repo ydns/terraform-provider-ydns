@@ -43,8 +43,8 @@ goreleaser release --snapshot --skip=publish
 git switch main
 git pull --ff-only
 git status --short
-git tag -a v0.1.0 -m "Release v0.1.0"
-git push origin v0.1.0
+git tag -a v0.2.0 -m "Release v0.2.0"
+git push origin v0.2.0
 ```
 
 Pushing the tag starts the public release process. The workflow tests the tagged commit, checks its ancestry, imports the key and invokes [GoReleaser](.goreleaser.yml). The tag supplies the version embedded in the binary. Follow the [Actions run](https://github.com/ydns/terraform-provider-ydns/actions) and approve the environment deployment if configured.
@@ -56,7 +56,7 @@ Expect six ZIP archives for `darwin`, `linux` and `windows` on `amd64` and `arm6
 In an empty directory with the trusted public key already imported, verify the signature against the expected fingerprint before checking the files.
 
 ```sh
-version=0.1.0
+version=0.2.0
 gh release download "v$version" --repo ydns/terraform-provider-ydns
 sums="terraform-provider-ydns_${version}_SHA256SUMS"
 gpg --verify "$sums.sig" "$sums"

@@ -9,12 +9,12 @@ description: |-
 ## Example usage
 
 ```terraform
-variable "zone_id" {
-  type = string
+resource "ydns_zone" "example" {
+  name = "example.org"
 }
 
 resource "ydns_record" "www" {
-  zone_id = var.zone_id
+  zone_id = ydns_zone.example.id
   name    = "www"
   type    = "A"
   ttl     = 300
@@ -53,8 +53,8 @@ The provider retains the configured spelling while the canonical values stay unc
 
 ## Import
 
-Use the zone ID and record ID separated by a slash. Match the canonical owner, content and current TTL in configuration before applying.
+Use the domain name or zone ID and the record ID separated by a slash. Match the canonical owner, content and current TTL in configuration before applying.
 
 ```shell
-terraform import ydns_record.www ZONE_ID/RECORD_ID
+terraform import ydns_record.www example.org/RECORD_ID
 ```

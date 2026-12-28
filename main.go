@@ -34,7 +34,7 @@ func (*ydnsProvider) Metadata(_ context.Context, _ provider.MetadataRequest, res
 }
 
 func (*ydnsProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
-	resp.Schema = schema.Schema{Description: "Manage DNS records in existing YDNS zones using API v2.", Attributes: map[string]schema.Attribute{
+	resp.Schema = schema.Schema{Description: "Manage YDNS zones and DNS records using API v2.", Attributes: map[string]schema.Attribute{
 		"endpoint": schema.StringAttribute{Optional: true, Description: "YDNS instance URL without /api/v2. Uses YDNS_ENDPOINT if set, otherwise " + defaultEndpoint + "."},
 		"api_key":  schema.StringAttribute{Optional: true, Sensitive: true, Description: "Regular YDNS bearer key. Defaults to YDNS_API_KEY."},
 	}}
@@ -66,10 +66,16 @@ func (*ydnsProvider) Configure(ctx context.Context, req provider.ConfigureReques
 		return
 	}
 	resp.ResourceData = c
+	resp.DataSourceData = c
 }
 
 func (*ydnsProvider) Resources(context.Context) []func() resource.Resource {
-	return []func() resource.Resource{func() resource.Resource { return &recordResource{} }}
+	return []func() resource.Resource{
+		func() resource.Resource { return &zoneResource{} },
+		func() resource.Resource { return &recordResource{} },
+	}
 }
 
-func (*ydnsProvider) DataSources(context.Context) []func() datasource.DataSource { return nil }
+func (*ydnsProvider) DataSources(context.Context) []func() datasource.DataSource {
+	return []func() datasource.DataSource{func() datasource.DataSource { return &zoneDataSource{} }}
+}

@@ -48,7 +48,7 @@ func newClient(endpoint, key string) (*client, error) {
 		return nil, errors.New("Set api_key or YDNS_API_KEY to a regular YDNS API key")
 	}
 	return &client{
-		base: u.Scheme + "://" + u.Host + "/api/v2/zones/",
+		base: u.Scheme + "://" + u.Host + "/api/v2/zones",
 		key:  key,
 		http: &http.Client{
 			Timeout:       30 * time.Second,
@@ -66,21 +66,36 @@ func (c *client) request(ctx context.Context, method, zone, id string, input *re
 	if !validID(zone) || (method != http.MethodPost && !validID(id)) {
 		return result, errors.New("invalid zone or record ID")
 	}
-	target := c.base + url.PathEscape(zone) + "/records"
+	target := c.base + "/" + url.PathEscape(zone) + "/records"
 	if id != "" {
 		target += "/" + url.PathEscape(id)
 	}
+	var payload any
+	if input != nil {
+		payload = input
+	}
+	result.TTL = -1
+	if err := c.do(ctx, method, target, payload, &result); err != nil || method == http.MethodDelete {
+		return result, err
+	}
+	if result.TTL < 0 || !validID(result.ID) || (id != "" && result.ID != id) || result.Name == "" || result.Type == "" || result.Content == "" {
+		return result, errors.New("incomplete or mismatched YDNS record")
+	}
+	return result, nil
+}
+
+func (c *client) do(ctx context.Context, method, target string, input, output any) error {
 	var body io.Reader
 	if input != nil {
 		data, err := json.Marshal(input)
 		if err != nil {
-			return result, fmt.Errorf("encode record: %w", err)
+			return fmt.Errorf("encode YDNS request: %w", err)
 		}
 		body = bytes.NewReader(data)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
-		return result, fmt.Errorf("prepare request: %w", err)
+		return fmt.Errorf("prepare request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.key)
 	req.Header.Set("User-Agent", "terraform-provider-ydns/"+version)
@@ -90,15 +105,22 @@ func (c *client) request(ctx context.Context, method, zone, id string, input *re
 	}
 	res, err := c.http.Do(req)
 	if err != nil {
-		return result, fmt.Errorf("%s YDNS record: %w", method, err)
+		return fmt.Errorf("%s YDNS API: %w", method, err)
 	}
-	data, err := io.ReadAll(io.LimitReader(res.Body, 64<<10))
+	limit := int64(64 << 10)
+	if method == http.MethodGet && target == c.base {
+		limit = 16 << 20
+	}
+	data, err := io.ReadAll(io.LimitReader(res.Body, limit+1))
 	closeErr := res.Body.Close()
 	if err != nil {
-		return result, fmt.Errorf("read YDNS response: %w", err)
+		return fmt.Errorf("read YDNS response: %w", err)
 	}
 	if closeErr != nil {
-		return result, fmt.Errorf("close YDNS response: %w", closeErr)
+		return fmt.Errorf("close YDNS response: %w", closeErr)
+	}
+	if int64(len(data)) > limit {
+		return fmt.Errorf("YDNS response exceeds %d bytes", limit)
 	}
 	want := http.StatusOK
 	switch method {
@@ -110,10 +132,10 @@ func (c *client) request(ctx context.Context, method, zone, id string, input *re
 	if res.StatusCode != want {
 		var problem struct{ Code, Detail, Field, Reason string }
 		if err := json.Unmarshal(data, &problem); err != nil || problem.Code == "" {
-			return result, fmt.Errorf("%s YDNS record: unexpected HTTP %d", method, res.StatusCode)
+			return fmt.Errorf("%s YDNS API: unexpected HTTP %d", method, res.StatusCode)
 		}
-		if res.StatusCode == 404 && problem.Code == "record_not_found" {
-			return result, errMissing
+		if res.StatusCode == 404 && problem.Code == "record_not_found" && strings.Contains(target, "/records/") {
+			return errMissing
 		}
 		msg := problem.Code + ": " + problem.Detail
 		if problem.Field != "" {
@@ -122,17 +144,13 @@ func (c *client) request(ctx context.Context, method, zone, id string, input *re
 		if retry := res.Header.Get("Retry-After"); res.StatusCode == 429 && retry != "" {
 			msg += " Retry after " + retry + " seconds."
 		}
-		return result, fmt.Errorf("%s YDNS record: HTTP %d: %s", method, res.StatusCode, strings.ReplaceAll(msg, c.key, "[redacted]"))
+		return fmt.Errorf("%s YDNS API: HTTP %d: %s", method, res.StatusCode, strings.ReplaceAll(msg, c.key, "[redacted]"))
 	}
 	if method == http.MethodDelete {
-		return result, nil
+		return nil
 	}
-	result.TTL = -1
-	if err := json.Unmarshal(data, &result); err != nil {
-		return result, fmt.Errorf("decode YDNS record: %w", err)
+	if err := json.Unmarshal(data, output); err != nil {
+		return fmt.Errorf("decode YDNS response: %w", err)
 	}
-	if result.TTL < 0 || !validID(result.ID) || (id != "" && result.ID != id) || result.Name == "" || result.Type == "" || result.Content == "" {
-		return result, errors.New("incomplete or mismatched YDNS record")
-	}
-	return result, nil
+	return nil
 }

@@ -46,7 +46,7 @@ func TestProviderEndpoint(t *testing.T) {
 				t.Fatal(resp.Diagnostics)
 			}
 			c := resp.ResourceData.(*client)
-			if c.base != tc.want+"/api/v2/zones/" || c.key != "config-key" {
+			if c.base != tc.want+"/api/v2/zones" || c.key != "config-key" {
 				t.Errorf("unexpected provider configuration for %s", c.base)
 			}
 		})

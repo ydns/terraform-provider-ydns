@@ -175,12 +175,17 @@ func (r *recordResource) Delete(ctx context.Context, req resource.DeleteRequest,
 	}
 }
 
-func (*recordResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+func (r *recordResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
 	zone, id, ok := strings.Cut(req.ID, "/")
 	if !ok || !validID(zone) || !validID(id) {
-		resp.Diagnostics.AddError("Invalid import ID", "Use <zone_id>/<record_id>.")
+		resp.Diagnostics.AddError("Invalid import ID", "Use <domain>/<record_id> or <zone_id>/<record_id>.")
 		return
 	}
-	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("zone_id"), zone)...)
+	zoneID, err := r.client.resolveZoneID(ctx, zone)
+	if err != nil {
+		resp.Diagnostics.AddError("Cannot resolve record zone", err.Error())
+		return
+	}
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("zone_id"), zoneID)...)
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("id"), id)...)
 }
